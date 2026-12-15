@@ -1,0 +1,16 @@
+image_path,split,group_id,authenticity,severity
+images/train-low-001.jpg,train,report-train-low-001,authentic,low
+images/train-medium-001.jpg,train,report-train-medium-001,authentic,medium
+images/train-high-001.jpg,train,report-train-high-001,authentic,high
+images/train-critical-001.jpg,train,report-train-critical-001,authentic,critical
+images/train-synthetic-001.jpg,train,generated-train-001,synthetic,
+images/validation-low-001.jpg,validation,report-validation-low-001,authentic,low
+images/validation-medium-001.jpg,validation,report-validation-medium-001,authentic,medium
+images/validation-high-001.jpg,validation,report-validation-high-001,authentic,high
+images/validation-critical-001.jpg,validation,report-validation-critical-001,authentic,critical
+images/validation-synthetic-001.jpg,validation,generated-validation-001,synthetic,
+images/test-low-001.jpg,test,report-test-low-001,authentic,low
+images/test-medium-001.jpg,test,report-test-medium-001,authentic,medium
+images/test-high-001.jpg,test,report-test-high-001,authentic,high
+images/test-critical-001.jpg,test,report-test-critical-001,authentic,critical
+images/test-synthetic-001.jpg,test,generated-test-001,synthetic,

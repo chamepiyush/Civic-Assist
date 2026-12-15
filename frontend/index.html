@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CivicAssist — Smart Municipal Issue Reporting &amp; Triage</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="#user" class="brand" data-nav="user">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect width="32" height="32" rx="9" fill="#15803D" />
+              <path d="M9 22V13.5L16 9L23 13.5V22H18.5V16.5H13.5V22H9Z" fill="white" />
+              <path d="M21.5 7.5C23.7 7.5 25.5 9.3 25.5 11.5C23.3 11.5 21.5 9.7 21.5 7.5Z" fill="#86EFAC" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">CivicAssist</span>
+            <span class="brand-tag">Smart Municipal Portal</span>
+          </div>
+        </a>
+
+        <nav class="main-nav" aria-label="Primary Navigation">
+          <button type="button" class="nav-tab is-active" data-view="user">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h2l1.2-1.5h2.6L12.5 4h2A1.5 1.5 0 0 1 16 5.5v9A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5v-9Z" />
+              <circle cx="10" cy="10" r="2.75" />
+            </svg>
+            <span>User Portal</span>
+          </button>
+          <button type="button" class="nav-tab" data-view="dashboard">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="3" y="3" width="6" height="6" rx="1.5" />
+              <rect x="11" y="3" width="6" height="4" rx="1.5" />
+              <rect x="11" y="9" width="6" height="8" rx="1.5" />
+              <rect x="3" y="11" width="6" height="6" rx="1.5" />
+            </svg>
+            <span>Admin Dashboard</span>
+            <span class="nav-badge" id="nav-total-badge">0</span>
+          </button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button type="button" class="health-pill" id="health-pill" aria-haspopup="dialog">
+            <span class="status-dot" id="health-dot"></span>
+            <span id="health-label">Checking system...</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- ==================== VIEW 1: CITIZEN REPORT PORTAL ==================== -->
+      <section id="view-user" class="view-section is-active">
+        <div class="hero-card">
+          <div class="hero-copy">
+            <div class="eyebrow-pill">
+              <span class="eyebrow-dot"></span>
+              Citizen Service Desk · Smart Municipal Grievance Portal
+            </div>
+            <h1>Report a Civic Issue in Seconds</h1>
+            <p>
+              Upload site evidence, specify the street or landmark, and submit your report. CivicAssist
+              automatically categorizes the issue by type and priority, prepares a tailored municipal
+              resolution procedure, tracks worker dispatch, and lets you confirm once it is solved.
+            </p>
+            <div class="hero-features">
+              <span class="feature-chip">Type &amp; Priority Triage</span>
+              <span class="feature-chip">Tailored Solving Workflow</span>
+              <span class="feature-chip">Citizen Closure Validation</span>
+            </div>
+          </div>
+          <div class="hero-stats-box">
+            <div class="hero-stat-item">
+              <span class="hero-stat-value" id="hero-stat-total">—</span>
+              <span class="hero-stat-label">Tracked Issues</span>
+            </div>
+            <div class="hero-stat-divider"></div>
+            <div class="hero-stat-item">
+              <span class="hero-stat-value" id="hero-stat-resolved">—</span>
+              <span class="hero-stat-label">Verified Solved</span>
+            </div>
+            <div class="hero-stat-divider"></div>
+            <div class="hero-stat-item">
+              <span class="hero-stat-value" id="hero-stat-pending">—</span>
+              <span class="hero-stat-label">Awaiting Check</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="report-grid">
+          <!-- Submission Form Card -->
+          <div class="card form-card">
+            <div class="card-header">
+              <div>
+                <h2>Complaint Details</h2>
+                <p>Fields marked with <span class="required-star">*</span> are required.</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-form">
+                Clear Form
+              </button>
+            </div>
+
+            <form id="complaint-form" novalidate>
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="reporter_name">Your Name</label>
+                  <input
+                    id="reporter_name"
+                    name="reporter_name"
+                    type="text"
+                    value="Anonymous Citizen"
+                    maxlength="100"
+                    placeholder="Enter your name"
+                  />
+                </div>
+                <div class="field">
+                  <label for="reporter_contact">Contact (Email or Phone)</label>
+                  <input
+                    id="reporter_contact"
+                    name="reporter_contact"
+                    type="text"
+                    maxlength="120"
+                    placeholder="citizen@example.com"
+                  />
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="title">Short Issue Title</label>
+                <input
+                  id="title"
+                  name="title"
+                  type="text"
+                  maxlength="160"
+                  placeholder="e.g., Overflowing garbage bin near central bus stand"
+                />
+              </div>
+
+              <div class="field">
+                <div class="label-row">
+                  <label for="location">Location / Street / Landmark <span class="required-star">*</span></label>
+                  <button type="button" class="inline-link-btn" id="btn-geolocate">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <circle cx="10" cy="10" r="3" />
+                      <path d="M10 2v2.5M10 15.5V18M2 10h2.5M15.5 10H18" stroke-linecap="round" />
+                    </svg>
+                    Use GPS Coordinates
+                  </button>
+                </div>
+                <input
+                  id="location"
+                  name="location"
+                  type="text"
+                  required
+                  minlength="2"
+                  maxlength="300"
+                  placeholder="e.g., MG Road, Sector 14, near Metro Gate 2"
+                />
+              </div>
+
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="latitude">Latitude (optional)</label>
+                  <input
+                    id="latitude"
+                    name="latitude"
+                    type="number"
+                    step="any"
+                    min="-90"
+                    max="90"
+                    placeholder="28.6139"
+                  />
+                </div>
+                <div class="field">
+                  <label for="longitude">Longitude (optional)</label>
+                  <input
+                    id="longitude"
+                    name="longitude"
+                    type="number"
+                    step="any"
+                    min="-180"
+                    max="180"
+                    placeholder="77.2090"
+                  />
+                </div>
+              </div>
+
+              <div class="field">
+                <div class="label-row">
+                  <label for="description">Issue Description <span class="required-star">*</span></label>
+                  <span class="char-count" id="desc-char-count">0 / 3000</span>
+                </div>
+                <textarea
+                  id="description"
+                  name="description"
+                  rows="5"
+                  required
+                  minlength="5"
+                  maxlength="3000"
+                  placeholder="Describe the civic sense or urban infrastructure problem, severity, and nearby landmarks..."
+                ></textarea>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-lg" id="btn-submit-complaint">
+                  <span class="btn-spinner" aria-hidden="true"></span>
+                  <span class="btn-label">Submit Civic Complaint</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Right Column: Photo Upload & Process Info -->
+          <div class="report-side-col">
+            <div class="card upload-card">
+              <div class="card-header">
+                <div>
+                  <h2>Site Photo Evidence</h2>
+                  <p>JPG, PNG, WEBP, BMP, or GIF</p>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-remove-image">
+                  Remove
+                </button>
+              </div>
+
+              <label class="dropzone" id="image-dropzone" for="image-input">
+                <input
+                  id="image-input"
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,.bmp,.gif,image/*"
+                  hidden
+                />
+                <div class="dropzone-empty" id="dropzone-empty">
+                  <div class="dropzone-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <path d="M12 16V4m0 0-4 4m4-4 4 4" stroke-linecap="round" stroke-linejoin="round" />
+                      <path d="M4 16.5v1.75A1.75 1.75 0 0 0 5.75 20h12.5A1.75 1.75 0 0 0 20 18.25V16.5" stroke-linecap="round" />
+                    </svg>
+                  </div>
+                  <p class="dropzone-title">Click to upload or drag &amp; drop</p>
+                  <p class="dropzone-sub">Clear street-level photos speed up municipal dispatch</p>
+                </div>
+                <div class="dropzone-preview hidden" id="dropzone-preview">
+                  <img id="preview-img" alt="Uploaded issue preview" />
+                  <div class="preview-meta">
+                    <span id="preview-filename">photo.jpg</span>
+                    <span id="preview-filesize">0 KB</span>
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            <div class="card process-card">
+              <h3>Issue Resolution &amp; Validation Lifecycle</h3>
+              <ol class="process-steps">
+                <li>
+                  <span class="step-num">1</span>
+                  <div>
+                    <strong>Type &amp; Priority Categorization</strong>
+                    <p>AI classifies the issue category, severity priority, and responsible municipal wing.</p>
+                  </div>
+                </li>
+                <li>
+                  <span class="step-num">2</span>
+                  <div>
+                    <strong>Problem-Specific Resolution Plan</strong>
+                    <p>Municipal rules determine the right SLA, escalation level, inspection, and crew procedure.</p>
+                  </div>
+                </li>
+                <li>
+                  <span class="step-num">3</span>
+                  <div>
+                    <strong>Citizen Validation Before Closure</strong>
+                    <p>Once field work finishes, you confirm whether the issue is solved or reopen &amp; escalate it.</p>
+                  </div>
+                </li>
+              </ol>
+            </div>
+          </div>
+        </div>
+
+        <!-- Submission Result Banner -->
+        <div id="submission-result" class="card result-card hidden" aria-live="polite"></div>
+        <section class="community-section" id="community-board-section">
+          <div class="section-header-row"><div><h2>Community Fix Board</h2><p>Help with issues approved by the municipality. Follow the admin's instructions and upload a photo when finished.</p></div><button class="btn btn-outline" id="btn-refresh-community" type="button">Refresh</button></div>
+          <div class="community-grid"><div><div id="community-issue-list" class="community-cards"><p class="table-empty">Loading approved issues…</p></div></div>
+          <aside class="card leaderboard-card"><h2>Community Credits</h2><p>10 credits for each admin-verified fix.</p><div id="community-leaderboard"></div></aside></div>
+        </section>
+      </section>
+
+      <!-- ==================== VIEW 2: CITIZEN TRACK & VALIDATE ==================== -->
+      <section id="view-validate" class="view-section legacy-hidden">
+        <div class="section-header-row">
+          <div>
+            <h1>Track Workflow &amp; Validate Resolution</h1>
+            <p>
+              Inspect live resolution stages for any complaint and confirm whether the municipal fix actually
+              solved the issue. Marking an issue as not solved automatically reopens and escalates it.
+            </p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn btn-outline" id="btn-refresh-validate">
+              Refresh List
+            </button>
+          </div>
+        </div>
+
+        <div class="card validate-toolbar-card">
+          <form id="validate-lookup-form" class="validate-lookup-bar">
+            <div class="search-input-wrap">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="9" cy="9" r="5.5" />
+                <path d="M13.5 13.5 17 17" stroke-linecap="round" />
+              </svg>
+              <input
+                id="validate-search-input"
+                type="search"
+                placeholder="Enter Tracking ID (e.g. CIV-1234ABCD) or search by location..."
+              />
+            </div>
+            <select id="validate-status-filter" aria-label="Filter tracked complaints">
+              <option value="Pending Validation">Awaiting User Validation</option>
+              <option value="">All Tracked Issues</option>
+              <option value="In Progress">In Progress</option>
+              <option value="Open">Open</option>
+              <option value="Resolved">Resolved</option>
+            </select>
+            <button type="submit" class="btn btn-primary">Find Issue</button>
+          </form>
+        </div>
+
+        <div class="validate-layout">
+          <div class="card validate-list-card">
+            <div class="card-header">
+              <div>
+                <h2>Submitted Issues</h2>
+                <p id="validate-list-count">Loading issues...</p>
+              </div>
+            </div>
+            <div id="validate-complaint-list" class="validate-list"></div>
+          </div>
+
+          <div class="card validate-detail-card" id="validate-detail-panel">
+            <div class="validate-empty">
+              Select an issue on the left or search by Tracking ID to inspect its workflow timeline and submit validation.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 3: ADMIN DASHBOARD ==================== -->
+      <section id="view-dashboard" class="view-section">
+        <div class="section-header-row">
+          <div>
+            <h1>Municipal Admin Dashboard</h1>
+            <p>
+              Categorize complaints, inspect site issues, assign field workers using tailored municipal
+              procedures, and send completed fixes for citizen validation.
+            </p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn btn-outline" id="btn-refresh-dashboard">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6M16.5 3.5v3h-3" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              Refresh Data
+            </button>
+          </div>
+        </div>
+
+        <!-- KPI Strip -->
+        <div class="kpi-grid kpi-grid-5">
+          <div class="kpi-card">
+            <div class="kpi-label">Unique Issues</div>
+            <div class="kpi-value" id="kpi-total">0</div>
+            <div class="kpi-sub" id="kpi-total-sub">Citizen reports, grouped by issue</div>
+          </div>
+          <div class="kpi-card kpi-accent-open">
+            <div class="kpi-label">Open</div>
+            <div class="kpi-value" id="kpi-open">0</div>
+            <div class="kpi-sub">Categorized &amp; queued</div>
+          </div>
+          <div class="kpi-card kpi-accent-progress">
+            <div class="kpi-label">In Progress</div>
+            <div class="kpi-value" id="kpi-progress">0</div>
+            <div class="kpi-sub" id="kpi-reopened-sub">Active field execution</div>
+          </div>
+          <div class="kpi-card kpi-accent-validation">
+            <div class="kpi-label">Pending Validation</div>
+            <div class="kpi-value" id="kpi-pending-val">0</div>
+            <div class="kpi-sub">Awaiting user confirmation</div>
+          </div>
+          <div class="kpi-card kpi-accent-resolved">
+            <div class="kpi-label">Resolved</div>
+            <div class="kpi-value" id="kpi-resolved">0</div>
+            <div class="kpi-sub" id="kpi-resolution-rate">0% verified resolution</div>
+          </div>
+        </div>
+
+        <!-- Visible Workflow Pipeline Overview -->
+        <div class="card workflow-overview-card">
+          <div class="card-header">
+            <div>
+              <h2>Live Issue-Solving Workflow Pipeline</h2>
+              <p>Tailored per issue type and priority: Inspection &rarr; Worker Assignment &rarr; Field Execution &rarr; Citizen Validation</p>
+            </div>
+            <span class="source-badge" id="dashboard-workflow-badge">Issue-specific procedures</span>
+          </div>
+          <div class="pipeline-stepper" id="dashboard-workflow-pipeline"></div>
+        </div>
+
+        <div class="card vision-dashboard-card">
+          <div class="card-header">
+            <div>
+              <h2>CNN Image Review &amp; Training Metrics</h2>
+              <p>Advisory authenticity and severity predictions. Admin review is still required for reports and proof photos.</p>
+            </div>
+            <span class="source-badge" id="vision-status-badge">Checking model</span>
+          </div>
+          <div id="vision-model-status" class="vision-model-status"></div>
+          <div id="vision-model-metrics" class="vision-metrics-grid"></div>
+        </div>
+
+        <!-- Charts Row -->
+        <div class="charts-grid">
+          <div class="card chart-card">
+            <div class="card-header">
+              <div>
+                <h2>Complaints by Category</h2>
+                <p>Distribution across municipal departments</p>
+              </div>
+            </div>
+            <div id="chart-category" class="bar-chart"></div>
+          </div>
+
+          <div class="card chart-card">
+            <div class="card-header">
+              <div>
+                <h2>Complaints by Priority</h2>
+                <p>Current triage severity breakdown</p>
+              </div>
+            </div>
+            <div id="chart-priority" class="bar-chart"></div>
+          </div>
+        </div>
+
+        <!-- Filter & Table Card -->
+        <div class="card table-card">
+          <div class="card-header table-header-stack">
+            <div>
+              <h2>Complaint Queue &amp; Handling Workflow</h2>
+              <p id="complaints-count-label">Showing 0 complaints</p>
+            </div>
+            <div class="filter-bar">
+              <div class="search-input-wrap">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <circle cx="9" cy="9" r="5.5" />
+                  <path d="M13.5 13.5 17 17" stroke-linecap="round" />
+                </svg>
+                <input
+                  id="filter-query"
+                  type="search"
+                  placeholder="Search ID, title, or location..."
+                />
+              </div>
+              <select id="filter-category" aria-label="Filter by category">
+                <option value="">All Categories</option>
+              </select>
+              <select id="filter-priority" aria-label="Filter by priority">
+                <option value="">All Priorities</option>
+              </select>
+              <select id="filter-status" aria-label="Filter by status">
+                <option value="">All Statuses</option>
+              </select>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-filters">
+                Reset
+              </button>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="complaints-table">
+              <thead>
+                <tr>
+                  <th>Tracking ID</th>
+                  <th>Issue &amp; Location</th>
+                  <th>Type &amp; Priority</th>
+                  <th>Workflow Progress</th>
+                  <th>Assigned Team &amp; SLA</th>
+                  <th>User Validation</th>
+                  <th class="col-actions">Action</th>
+                </tr>
+              </thead>
+              <tbody id="complaints-tbody">
+                <tr>
+                  <td colspan="7" class="table-empty">Loading complaints...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 4: AI ASSISTANT & RAG ==================== -->
+      <section id="view-assistant" class="view-section legacy-hidden">
+        <div class="section-header-row">
+          <div>
+            <h1>AI Civic Assistant &amp; Knowledge Base</h1>
+            <p>Query executable backend agent tools or search official municipal resolution guidelines.</p>
+          </div>
+          <div class="segmented-control" role="tablist" aria-label="Assistant Modes">
+            <button type="button" class="seg-btn is-active" data-assistant-tab="agent" role="tab" aria-selected="true">
+              Agent Tools Chat
+            </button>
+            <button type="button" class="seg-btn" data-assistant-tab="rag" role="tab" aria-selected="false">
+              Resolution Guidelines (RAG)
+            </button>
+          </div>
+        </div>
+
+        <!-- Tab A: Agent Chat -->
+        <div id="assistant-tab-agent" class="assistant-panel is-active">
+          <div class="card chat-card">
+            <div class="chat-toolbar">
+              <div class="prompt-chips">
+                <span class="chips-label">Try asking:</span>
+                <button type="button" class="chip-btn" data-agent-prompt="Search garbage complaints">
+                  Search garbage complaints
+                </button>
+                <button type="button" class="chip-btn" data-agent-prompt="What is the SLA for streetlight hazards?">
+                  SLA for streetlight hazards
+                </button>
+                <button type="button" class="chip-btn" data-agent-prompt="Register a pothole complaint near Central Park">
+                  Register pothole complaint
+                </button>
+                <button type="button" class="chip-btn" data-agent-prompt="Show open high priority complaints">
+                  High priority open issues
+                </button>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-chat">
+                Clear Chat
+              </button>
+            </div>
+
+            <div class="chat-messages" id="chat-messages">
+              <div class="chat-welcome">
+                <div class="welcome-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M12 3v3m0 12v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M3 12h3m12 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12" stroke-linecap="round" />
+                  </svg>
+                </div>
+                <h3>CivicAssist Operations Agent</h3>
+                <p>
+                  Ask me to search complaints, run FAISS similarity checks, look up municipal SOPs,
+                  register a new complaint, or update a tracking ID status (e.g., <code>Mark CIV-XXXXXXXX as Pending Validation</code>).
+                </p>
+              </div>
+            </div>
+
+            <form class="chat-input-bar" id="agent-chat-form">
+              <input
+                id="agent-input"
+                type="text"
+                maxlength="2000"
+                placeholder="Ask CivicAssist Agent to search, triage, register, or update complaints..."
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn-primary" id="btn-agent-send">
+                <span class="btn-spinner" aria-hidden="true"></span>
+                <span class="btn-label">Send</span>
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Tab B: RAG Guidelines Q&A -->
+        <div id="assistant-tab-rag" class="assistant-panel">
+          <div class="card rag-card">
+            <form id="rag-form" class="rag-search-bar">
+              <div class="rag-input-wrap">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M4.5 4h8.25L16 7.25V16a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
+                  <path d="M7 9.5h6M7 12.5h4" stroke-linecap="round" />
+                </svg>
+                <input
+                  id="rag-input"
+                  type="text"
+                  minlength="3"
+                  maxlength="1000"
+                  placeholder="Ask about a municipal guideline, escalation level, or SLA..."
+                />
+              </div>
+              <select id="rag-topk" aria-label="Number of SOP sources">
+                <option value="3">Top 3 Sources</option>
+                <option value="5">Top 5 Sources</option>
+              </select>
+              <button type="submit" class="btn btn-primary" id="btn-rag-search">
+                <span class="btn-spinner" aria-hidden="true"></span>
+                <span class="btn-label">Search Guidelines</span>
+              </button>
+            </form>
+
+            <div class="prompt-chips rag-chips">
+              <span class="chips-label">Common queries:</span>
+              <button type="button" class="chip-btn" data-rag-prompt="What is the 3-level escalation matrix for municipal corporations?">
+                F18 Escalation Matrix
+              </button>
+              <button type="button" class="chip-btn" data-rag-prompt="How should storm water drainage blocking or flooding be resolved?">
+                Storm water drainage manual
+              </button>
+              <button type="button" class="chip-btn" data-rag-prompt="What is the SLA for overflowing garbage bins?">
+                Garbage collection SLA
+              </button>
+            </div>
+
+            <div id="rag-results" class="rag-results">
+              <div class="rag-empty">
+                Enter a question above to retrieve official municipal resolution guidelines and SOPs.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>CivicAssist · Smart City Issue Reporting &amp; Municipal Triage</span>
+        <span>Municipal Grievance Redressal &amp; Citizen Verification Portal</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Complaint Inspector Slide-over Drawer -->
+  <div class="drawer-backdrop hidden" id="inspector-backdrop">
+    <aside class="drawer" id="inspector-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div class="drawer-header">
+        <div>
+          <div class="drawer-id-row">
+            <span class="id-badge" id="drawer-id">CIV-00000000</span>
+          </div>
+          <h2 id="drawer-title">Complaint Details</h2>
+        </div>
+        <button type="button" class="icon-close-btn" id="btn-close-drawer" aria-label="Close inspector">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 5l10 10M15 5L5 15" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="drawer-body" id="drawer-body"></div>
+    </aside>
+  </div>
+
+  <!-- System Health Modal -->
+  <div class="modal-backdrop hidden" id="health-modal-backdrop">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="health-modal-title">
+      <div class="modal-header">
+        <h2 id="health-modal-title">System Diagnostics</h2>
+        <button type="button" class="icon-close-btn" id="btn-close-health-modal" aria-label="Close diagnostics">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 5l10 10M15 5L5 15" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body" id="health-modal-body"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-health">Refresh Status</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
