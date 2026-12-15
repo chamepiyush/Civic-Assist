@@ -1,4 +1,4 @@
-# CivicAssist — AI-Powered Civic Issue Reporting & Municipal Admin System
+# Civic-Assist
 
 CivicAssist enables citizens to report civic sense and urban infrastructure issues by uploading photos, descriptions, and locations, while giving municipal administrators a categorized dashboard backed by local AI triage, vector similarity search, RAG resolution guidelines, and executable agent tools.
 
