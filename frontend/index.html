@@ -13,7 +13,46 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <section id="auth-screen" class="auth-screen" aria-labelledby="auth-heading">
+    <div class="auth-intro">
+      <div class="auth-brand-mark" aria-hidden="true">C</div>
+      <div class="auth-eyebrow">CIVICASSIST · MUNICIPAL SERVICES</div>
+      <h1 id="auth-heading">A better way to get local issues resolved.</h1>
+      <p>Report a civic issue, follow the response, or help with an approved community fix.</p>
+      <div class="auth-benefits">
+        <span>● Track your reports</span>
+        <span>● See verified community fixes</span>
+        <span>● Keep your contact details private</span>
+      </div>
+    </div>
+    <div class="auth-card">
+      <div class="auth-mode-tabs" role="tablist" aria-label="Account access">
+        <button type="button" class="auth-mode is-active" data-auth-mode="login" role="tab" aria-selected="true">Sign in</button>
+        <button type="button" class="auth-mode" data-auth-mode="register" role="tab" aria-selected="false">Create citizen account</button>
+      </div>
+      <div id="auth-error" class="auth-error hidden" role="alert"></div>
+      <form id="login-form" class="auth-form">
+        <h2>Welcome back</h2>
+        <p>Citizens and administrators sign in here with their assigned account.</p>
+        <label class="field"><span>Email address</span><input name="email" type="email" autocomplete="username" maxlength="254" required placeholder="you@example.com" /></label>
+        <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" maxlength="128" required placeholder="Your password" /></label>
+        <button class="btn btn-primary auth-submit" type="submit">Sign in</button>
+        <small class="auth-admin-note">Administrator accounts are created by the system administrator.</small>
+      </form>
+      <form id="register-form" class="auth-form hidden">
+        <h2>Create your citizen account</h2>
+        <p>Use your account to submit issues and confirm when they are resolved.</p>
+        <label class="field"><span>Full name</span><input name="full_name" type="text" autocomplete="name" minlength="2" maxlength="100" required placeholder="Your name" /></label>
+        <label class="field"><span>Email address</span><input name="email" type="email" autocomplete="email" maxlength="254" required placeholder="you@example.com" /></label>
+        <label class="field"><span>Phone (optional)</span><input name="contact" type="tel" autocomplete="tel" maxlength="120" placeholder="Phone number" /></label>
+        <label class="field"><span>Password</span><input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required placeholder="At least 12 characters" /></label>
+        <button class="btn btn-primary auth-submit" type="submit">Create account</button>
+        <small class="auth-admin-note">Admin access is never granted through public registration.</small>
+      </form>
+    </div>
+  </section>
+
+  <div class="app-shell hidden">
     <!-- Top Header -->
     <header class="topbar">
       <div class="topbar-inner">
@@ -39,7 +78,7 @@
             </svg>
             <span>User Portal</span>
           </button>
-          <button type="button" class="nav-tab" data-view="dashboard">
+          <button type="button" class="nav-tab" data-view="dashboard" data-role="admin">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
               <rect x="3" y="3" width="6" height="6" rx="1.5" />
               <rect x="11" y="3" width="6" height="4" rx="1.5" />
@@ -52,7 +91,9 @@
         </nav>
 
         <div class="topbar-actions">
-          <button type="button" class="health-pill" id="health-pill" aria-haspopup="dialog">
+          <span class="account-name" id="current-account-name"></span>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-logout">Sign out</button>
+          <button type="button" class="health-pill" id="health-pill" data-role="admin" aria-haspopup="dialog">
             <span class="status-dot" id="health-dot"></span>
             <span id="health-label">Checking system...</span>
           </button>
@@ -114,30 +155,6 @@
             </div>
 
             <form id="complaint-form" novalidate>
-              <div class="form-row-2">
-                <div class="field">
-                  <label for="reporter_name">Your Name</label>
-                  <input
-                    id="reporter_name"
-                    name="reporter_name"
-                    type="text"
-                    value="Anonymous Citizen"
-                    maxlength="100"
-                    placeholder="Enter your name"
-                  />
-                </div>
-                <div class="field">
-                  <label for="reporter_contact">Contact (Email or Phone)</label>
-                  <input
-                    id="reporter_contact"
-                    name="reporter_contact"
-                    type="text"
-                    maxlength="120"
-                    placeholder="citizen@example.com"
-                  />
-                </div>
-              </div>
-
               <div class="field">
                 <label for="title">Short Issue Title</label>
                 <input

@@ -160,7 +160,7 @@ class CivicService:
         return results
 
     def submit_complaint(
-        self, payload: ComplaintCreate
+        self, payload: ComplaintCreate, *, reporter_user_id: str | None = None
     ) -> ComplaintSubmissionResponse:
         """Classify to a supported service, retrieve its PDFs, decide, then persist."""
         query_text = self.vector_store.build_document_text(
@@ -208,6 +208,7 @@ class CivicService:
                 existing.id,
                 reporter_name=payload.reporter_name,
                 reporter_contact=payload.reporter_contact,
+                reporter_user_id=reporter_user_id,
                 title=payload.title or analysis.summary,
                 description=payload.description,
                 location=payload.location,
@@ -285,6 +286,7 @@ class CivicService:
         record: ComplaintRecord = self.db.create_complaint(
             reporter_name=payload.reporter_name,
             reporter_contact=payload.reporter_contact,
+            reporter_user_id=reporter_user_id,
             title=payload.title,
             description=payload.description,
             location=payload.location,

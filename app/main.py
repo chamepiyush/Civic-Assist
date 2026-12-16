@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import uuid
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.auth import AuthError, AuthStore, SESSION_TTL_SECONDS
 from app.config import (
     CATEGORIES,
     FAISS_DIR,
@@ -31,12 +32,15 @@ from app.rag import ResolutionRAG
 from app.schemas import (
     AgentChatRequest,
     AgentChatResponse,
+    AuthenticatedAccount,
+    CitizenRegistrationRequest,
     ComplaintCreate,
     ComplaintRecord,
     ComplaintSubmissionResponse,
     DashboardStats,
     DecisionRunResponse,
     GuidelineMatch,
+    LoginRequest,
     RagQueryRequest,
     RagQueryResponse,
     SimilarComplaint,
@@ -49,6 +53,9 @@ from app.vector_store import ComplaintVectorStore
 from app.vision import CivicImageAssessor
 
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+SESSION_COOKIE = "civicassist_session"
+CSRF_COOKIE = "civicassist_csrf"
+COOKIE_SECURE = os.getenv("CIVICASSIST_COOKIE_SECURE", "false").casefold() in {"1", "true", "yes"}
 
 
 @dataclass
@@ -56,6 +63,7 @@ class AppContainer:
     """Dependency container holding initialized application services."""
 
     db: ComplaintDatabase
+    auth: AuthStore
     embedder: Embedder
     vector_store: ComplaintVectorStore
     rag: ResolutionRAG
@@ -84,6 +92,7 @@ def build_container(
     resolved_upload_dir.mkdir(parents=True, exist_ok=True)
 
     db = ComplaintDatabase(db_path=db_path)
+    auth = AuthStore(db.db_path)
     active_embedder = embedder or SentenceTransformerEmbedder()
     vector_store = ComplaintVectorStore(
         embedder=active_embedder,
@@ -119,6 +128,7 @@ def build_container(
     toolbox = CivicAgentToolbox(service=service)
     return AppContainer(
         db=db,
+        auth=auth,
         embedder=active_embedder,
         vector_store=vector_store,
         rag=rag,
@@ -138,21 +148,8 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         description="Civic Issue Reporting System powered by FastAPI, Ollama, Pydantic, Sentence Transformers, FAISS, SQLite, RAG, and Agent Tools.",
         version="1.0.0",
     )
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
     state_container = container or build_container()
     app.state.container = state_container
-    app.mount(
-        "/uploads",
-        StaticFiles(directory=str(state_container.upload_dir)),
-        name="uploads",
-    )
     static_dir = FRONTEND_DIR / "static"
     if static_dir.exists():
         app.mount(
@@ -164,6 +161,94 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
     def get_container() -> AppContainer:
         return app.state.container
 
+    def require_account(
+        request: Request, c: AppContainer = Depends(get_container)
+    ) -> dict[str, str]:
+        account = c.auth.get_session_user(request.cookies.get(SESSION_COOKIE))
+        if account is None:
+            raise HTTPException(status_code=401, detail="Sign in to continue.")
+        return account
+
+    def require_admin(
+        account: dict[str, str] = Depends(require_account),
+    ) -> dict[str, str]:
+        if account["role"] != "admin":
+            raise HTTPException(status_code=403, detail="Administrator access required.")
+        return account
+
+    def set_session_cookies(response: Response, account_id: str, c: AppContainer) -> None:
+        session_token, csrf_token = c.auth.create_session(account_id)
+        common = {"max_age": SESSION_TTL_SECONDS, "secure": COOKIE_SECURE,
+                  "samesite": "lax", "path": "/"}
+        response.set_cookie(SESSION_COOKIE, session_token, httponly=True, **common)
+        response.set_cookie(CSRF_COOKIE, csrf_token, httponly=False, **common)
+
+    @app.middleware("http")
+    async def protect_cookie_writes(request: Request, call_next):
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in {
+            "/auth/login", "/auth/register"
+        }:
+            session_token = request.cookies.get(SESSION_COOKIE)
+            if session_token and not state_container.auth.validate_csrf(
+                session_token,
+                request.cookies.get(CSRF_COOKIE, ""),
+                request.headers.get("x-csrf-token", ""),
+            ):
+                return JSONResponse(status_code=403, content={"detail": "CSRF validation failed. Reload and try again."})
+        return await call_next(request)
+
+    @app.post("/auth/register", response_model=AuthenticatedAccount, status_code=201)
+    def register_citizen(
+        payload: CitizenRegistrationRequest,
+        response: Response,
+        c: AppContainer = Depends(get_container),
+    ) -> dict[str, str]:
+        try:
+            account = c.auth.register_citizen(
+                full_name=payload.full_name,
+                email=payload.email,
+                contact=payload.contact,
+                password=payload.password,
+            )
+        except AuthError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        set_session_cookies(response, account["id"], c)
+        return account
+
+    @app.post("/auth/login", response_model=AuthenticatedAccount)
+    def login(
+        payload: LoginRequest,
+        request: Request,
+        response: Response,
+        c: AppContainer = Depends(get_container),
+    ) -> dict[str, str]:
+        client_ip = request.client.host if request.client else "unknown"
+        if c.auth.login_is_limited(payload.email, client_ip):
+            raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again in 15 minutes.")
+        account = c.auth.authenticate(payload.email, payload.password)
+        if account is None:
+            c.auth.record_login_failure(payload.email, client_ip)
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
+        c.auth.clear_login_failures(payload.email, client_ip)
+        set_session_cookies(response, account["id"], c)
+        return account
+
+    @app.get("/auth/me", response_model=AuthenticatedAccount)
+    def current_account(account: dict[str, str] = Depends(require_account)) -> dict[str, str]:
+        return account
+
+    @app.post("/auth/logout")
+    def logout(
+        request: Request,
+        response: Response,
+        _account: dict[str, str] = Depends(require_account),
+        c: AppContainer = Depends(get_container),
+    ) -> dict[str, str]:
+        c.auth.revoke_session(request.cookies.get(SESSION_COOKIE))
+        response.delete_cookie(SESSION_COOKIE, path="/", secure=COOKIE_SECURE, samesite="lax")
+        response.delete_cookie(CSRF_COOKIE, path="/", secure=COOKIE_SECURE, samesite="lax")
+        return {"status": "signed_out"}
+
     @app.get("/", include_in_schema=False)
     def serve_frontend() -> FileResponse:
         index_path = FRONTEND_DIR / "index.html"
@@ -171,8 +256,26 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Frontend bundle not found.")
         return FileResponse(index_path)
 
+    @app.get("/uploads/{filename}", include_in_schema=False)
+    def serve_upload(
+        filename: str,
+        account: dict[str, str] = Depends(require_account),
+        c: AppContainer = Depends(get_container),
+    ) -> FileResponse:
+        if Path(filename).name != filename:
+            raise HTTPException(status_code=404, detail="File not found.")
+        path = c.upload_dir / filename
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="File not found.")
+        if account["role"] != "admin" and not c.db.user_can_access_upload(filename, account["id"]):
+            raise HTTPException(status_code=404, detail="File not found.")
+        return FileResponse(path)
+
     @app.get("/health")
-    def health(c: AppContainer = Depends(get_container)) -> dict:
+    def health(
+        c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
+    ) -> dict:
         models = c.llm_engine.list_available_models()
         pdf_stats = c.pdf_advisor.get_index_stats()
         return {
@@ -192,7 +295,10 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         }
 
     @app.get("/vision/status")
-    def vision_status(c: AppContainer = Depends(get_container)) -> dict:
+    def vision_status(
+        c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
+    ) -> dict:
         return c.image_assessor.status()
 
     @app.post("/complaints", response_model=ComplaintSubmissionResponse, status_code=201)
@@ -200,12 +306,11 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         description: str = Form(..., min_length=5, max_length=3000),
         location: str = Form(..., min_length=2, max_length=300),
         title: str = Form(default="", max_length=160),
-        reporter_name: str = Form(default="Anonymous Citizen", max_length=100),
-        reporter_contact: str = Form(default="", max_length=120),
         latitude: float | None = Form(default=None),
         longitude: float | None = Form(default=None),
         image: UploadFile | None = File(default=None),
         c: AppContainer = Depends(get_container),
+        account: dict[str, str] = Depends(require_account),
     ) -> ComplaintSubmissionResponse:
         saved_image_path: str | None = None
         if image is not None and image.filename:
@@ -224,8 +329,8 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             saved_image_path = str(dest)
 
         payload = ComplaintCreate(
-            reporter_name=reporter_name.strip() or "Anonymous Citizen",
-            reporter_contact=reporter_contact.strip(),
+            reporter_name=account["full_name"],
+            reporter_contact=account["contact"] or account["email"],
             title=title.strip(),
             description=description.strip(),
             location=location.strip(),
@@ -233,12 +338,13 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
             longitude=longitude,
             image_path=saved_image_path,
         )
-        return c.service.submit_complaint(payload)
+        return c.service.submit_complaint(payload, reporter_user_id=account["id"])
 
     @app.post("/complaints/json", response_model=ComplaintSubmissionResponse, status_code=201)
     def submit_complaint_json(
         payload: ComplaintCreate,
         c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
     ) -> ComplaintSubmissionResponse:
         return c.service.submit_complaint(payload)
 
@@ -250,7 +356,12 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         query: str | None = Query(default=None),
         limit: int = Query(default=100, ge=1, le=500),
         c: AppContainer = Depends(get_container),
+        account: dict[str, str] = Depends(require_account),
     ) -> list[ComplaintRecord]:
+        if account["role"] != "admin":
+            return c.db.list_user_complaints(
+                account["id"], status=status or None, query=query or None, limit=limit
+            )
         return c.db.list_complaints(
             category=category or None,
             priority=priority or None,
@@ -263,7 +374,10 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
     def get_complaint(
         complaint_id: str,
         c: AppContainer = Depends(get_container),
+        account: dict[str, str] = Depends(require_account),
     ) -> ComplaintRecord:
+        if account["role"] != "admin" and not c.db.user_owns_complaint(complaint_id, account["id"]):
+            raise HTTPException(status_code=404, detail="Complaint not found.")
         record = c.db.get_complaint(complaint_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Complaint not found.")
@@ -274,6 +388,7 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         complaint_id: str,
         payload: StatusUpdateRequest,
         c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
     ) -> ComplaintRecord:
         existing = c.db.get_complaint(complaint_id)
         if existing is None:
@@ -312,7 +427,10 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         return updated
 
     @app.get("/community/board")
-    def community_board(c: AppContainer = Depends(get_container)) -> list[dict]:
+    def community_board(
+        c: AppContainer = Depends(get_container),
+        _account: dict[str, str] = Depends(require_account),
+    ) -> list[dict]:
         rows = c.db.community_board()
         for row in rows:
             row["photo_url"] = f"/uploads/{Path(row['photo_path']).name}" if row.get("photo_path") else None
@@ -320,13 +438,17 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         return rows
 
     @app.get("/community/leaderboard")
-    def community_leaderboard(c: AppContainer = Depends(get_container)) -> list[dict]:
+    def community_leaderboard(
+        c: AppContainer = Depends(get_container),
+        _account: dict[str, str] = Depends(require_account),
+    ) -> list[dict]:
         return c.db.community_leaderboard()
 
     @app.post("/community/{complaint_id}/proof")
-    async def community_proof(complaint_id: str, contributor: str = Form(..., min_length=2, max_length=100),
+    async def community_proof(complaint_id: str,
                               notes: str = Form(default="", max_length=500), image: UploadFile = File(...),
-                              c: AppContainer = Depends(get_container)) -> dict:
+                              c: AppContainer = Depends(get_container),
+                              account: dict[str, str] = Depends(require_account)) -> dict:
         suffix = Path(image.filename or "proof.jpg").suffix.lower()
         if suffix not in ALLOWED_IMAGE_EXTENSIONS:
             raise HTTPException(status_code=400, detail="Upload a JPG, PNG, WEBP, BMP, or GIF photo.")
@@ -336,14 +458,21 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         dest = c.upload_dir / f"community-{uuid.uuid4().hex}{suffix}"
         dest.write_bytes(content)
         assessment = c.image_assessor.assess(dest)
-        if not c.db.submit_community_fix(complaint_id, contributor.strip(), str(dest), notes.strip(), assessment):
+        if not c.db.submit_community_fix(
+            complaint_id, account["full_name"], account["id"], str(dest), notes.strip(), assessment
+        ):
             dest.unlink(missing_ok=True)
-            raise HTTPException(status_code=404, detail="This issue is not open for community fixes.")
+            raise HTTPException(status_code=409, detail="This issue is unavailable for a new community proof.")
         return {"status": "Pending", "message": "Proof submitted for admin review. Credits are awarded after verification.",
                 "image_assessment": assessment}
 
     @app.post("/community/{complaint_id}/review")
-    def review_community_proof(complaint_id: str, approved: bool = Form(...), c: AppContainer = Depends(get_container)) -> dict:
+    def review_community_proof(
+        complaint_id: str,
+        approved: bool = Form(...),
+        c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
+    ) -> dict:
         if not c.db.review_community_fix(complaint_id, approved):
             raise HTTPException(status_code=409, detail="No pending proof submission to review.")
         return {"status": "Verified" if approved else "Declined", "credits_awarded": 10 if approved else 0}
@@ -353,6 +482,7 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         complaint_id: str,
         payload: WorkflowActionRequest,
         c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
     ) -> ComplaintRecord:
         updated = c.db.advance_workflow(
             complaint_id,
@@ -368,6 +498,7 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
     def run_langchain_decision(
         complaint_id: str,
         c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
     ) -> DecisionRunResponse:
         res = c.service.evaluate_pdf_decision(complaint_id)
         if res is None:
@@ -380,12 +511,17 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         complaint_id: str,
         payload: UserValidationRequest,
         c: AppContainer = Depends(get_container),
+        account: dict[str, str] = Depends(require_account),
     ) -> ComplaintRecord:
+        if account["role"] != "user":
+            raise HTTPException(status_code=403, detail="Citizen account required to validate a resolution.")
+        if not c.db.user_owns_complaint(complaint_id, account["id"]):
+            raise HTTPException(status_code=404, detail="Complaint not found.")
         updated = c.db.record_user_validation(
             complaint_id,
             solved=payload.solved,
             feedback=payload.feedback,
-            citizen_name=payload.citizen_name,
+            citizen_name=account["full_name"],
         )
         if updated is None:
             raise HTTPException(status_code=404, detail="Complaint not found.")
@@ -396,6 +532,7 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         complaint_id: str,
         top_k: int = Query(default=3, ge=1, le=10),
         c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
     ) -> list[SimilarComplaint]:
         record = c.db.get_complaint(complaint_id)
         if record is None:
@@ -413,13 +550,29 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
         )
 
     @app.get("/stats", response_model=DashboardStats)
-    def get_stats(c: AppContainer = Depends(get_container)) -> DashboardStats:
+    def get_stats(
+        c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
+    ) -> DashboardStats:
         return c.db.get_stats()
+
+    @app.get("/portal/summary")
+    def portal_summary(
+        c: AppContainer = Depends(get_container),
+        _account: dict[str, str] = Depends(require_account),
+    ) -> dict[str, int]:
+        stats = c.db.get_stats()
+        return {
+            "total": stats.total,
+            "resolved": stats.by_status.get("Resolved", 0),
+            "pending_validation": stats.by_status.get("Pending Validation", 0),
+        }
 
     @app.post("/rag/query", response_model=RagQueryResponse)
     def query_rag(
         payload: RagQueryRequest,
         c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
     ) -> RagQueryResponse:
         md_matches = c.rag.retrieve(payload.query, top_k=payload.top_k)
         pdf_docs = c.pdf_advisor.retrieve_pdf_documents(payload.query, top_k=payload.top_k)
@@ -452,6 +605,7 @@ def create_app(container: AppContainer | None = None) -> FastAPI:
     def agent_chat(
         payload: AgentChatRequest,
         c: AppContainer = Depends(get_container),
+        _admin: dict[str, str] = Depends(require_admin),
     ) -> AgentChatResponse:
         return c.llm_engine.run_agent_turn(payload.message, c.toolbox)
 

@@ -52,6 +52,7 @@ class ComplaintDatabase:
                     id TEXT PRIMARY KEY,
                     reporter_name TEXT NOT NULL,
                     reporter_contact TEXT NOT NULL DEFAULT '',
+                    reporter_user_id TEXT,
                     title TEXT NOT NULL,
                     description TEXT NOT NULL,
                     location TEXT NOT NULL,
@@ -103,6 +104,7 @@ class ComplaintDatabase:
                 "community_instructions": "TEXT NOT NULL DEFAULT ''",
                 "issue_domain": "TEXT NOT NULL DEFAULT 'out_of_scope'",
                 "image_assessment_json": "TEXT NOT NULL DEFAULT ''",
+                "reporter_user_id": "TEXT",
             }
             for col_name, col_def in migrations.items():
                 if col_name not in existing_cols:
@@ -121,6 +123,7 @@ class ComplaintDatabase:
             conn.execute("""CREATE TABLE IF NOT EXISTS community_submissions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id TEXT NOT NULL UNIQUE,
                 contributor TEXT NOT NULL, photo_path TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
+                contributor_user_id TEXT,
                 image_assessment_json TEXT NOT NULL DEFAULT '',
                 review_status TEXT NOT NULL DEFAULT 'Pending', created_at TEXT NOT NULL,
                 reviewed_at TEXT, credits_awarded INTEGER NOT NULL DEFAULT 0,
@@ -131,6 +134,7 @@ class ComplaintDatabase:
                 reporter_key TEXT NOT NULL,
                 reporter_name TEXT NOT NULL,
                 reporter_contact TEXT NOT NULL DEFAULT '',
+                reporter_user_id TEXT,
                 title TEXT NOT NULL,
                 description TEXT NOT NULL,
                 location TEXT NOT NULL,
@@ -143,9 +147,14 @@ class ComplaintDatabase:
                 UNIQUE(issue_id, reporter_key)
             )""")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_duplicate_reports_issue ON duplicate_reports(issue_id)")
+            duplicate_cols = {row["name"] for row in conn.execute("PRAGMA table_info(duplicate_reports)").fetchall()}
+            if "reporter_user_id" not in duplicate_cols:
+                conn.execute("ALTER TABLE duplicate_reports ADD COLUMN reporter_user_id TEXT")
             proof_cols = {row["name"] for row in conn.execute("PRAGMA table_info(community_submissions)").fetchall()}
             if "image_assessment_json" not in proof_cols:
                 conn.execute("ALTER TABLE community_submissions ADD COLUMN image_assessment_json TEXT NOT NULL DEFAULT ''")
+            if "contributor_user_id" not in proof_cols:
+                conn.execute("ALTER TABLE community_submissions ADD COLUMN contributor_user_id TEXT")
 
     @staticmethod
     def _blueprint_for(
@@ -454,6 +463,7 @@ class ComplaintDatabase:
         *,
         reporter_name: str,
         reporter_contact: str,
+        reporter_user_id: str | None = None,
         title: str,
         description: str,
         location: str,
@@ -516,7 +526,7 @@ class ComplaintDatabase:
             conn.execute(
                 """
                 INSERT INTO complaints (
-                    id, reporter_name, reporter_contact, title, description,
+                    id, reporter_name, reporter_contact, reporter_user_id, title, description,
                     location, latitude, longitude, image_path, image_assessment_json, category,
                     priority, status, department, issue_domain, ai_summary,
                     recommended_action, rag_guidance, analysis_source,
@@ -526,12 +536,13 @@ class ComplaintDatabase:
                     user_validation_status, user_validation_feedback,
                     community_eligible, community_instructions,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     complaint_id,
                     reporter_name,
                     reporter_contact,
+                    reporter_user_id,
                     effective_title,
                     description,
                     location,
@@ -576,6 +587,70 @@ class ComplaintDatabase:
             ).fetchone()
         return self._with_report_counts([self._row_to_record(row)])[0] if row else None
 
+    def list_user_complaints(
+        self,
+        user_id: str,
+        *,
+        status: str | None = None,
+        query: str | None = None,
+        limit: int = 100,
+    ) -> list[ComplaintRecord]:
+        """List issues reported by this account, including reports grouped as duplicates."""
+        clauses = ["(c.reporter_user_id = ? OR EXISTS ("]
+        clauses.append(
+            "SELECT 1 FROM duplicate_reports d WHERE d.issue_id=c.id AND d.reporter_user_id=?))"
+        )
+        params: list[object] = [user_id, user_id]
+        if status:
+            clauses.append("c.status = ?")
+            params.append(status)
+        if query:
+            like = f"%{query.strip()}%"
+            clauses.append("(c.id LIKE ? OR c.title LIKE ? OR c.description LIKE ? OR c.location LIKE ?)")
+            params.extend([like, like, like, like])
+        sql = (
+            "SELECT c.* FROM complaints c WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY c.created_at DESC LIMIT ?"
+        )
+        params.append(limit)
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return self._with_report_counts([self._row_to_record(row) for row in rows])
+
+    def user_owns_complaint(self, complaint_id: str, user_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT 1 FROM complaints c WHERE c.id=? AND (
+                       c.reporter_user_id=? OR EXISTS (
+                           SELECT 1 FROM duplicate_reports d
+                           WHERE d.issue_id=c.id AND d.reporter_user_id=?
+                       ))""",
+                (complaint_id, user_id, user_id),
+            ).fetchone()
+        return row is not None
+
+    def user_can_access_upload(self, filename: str, user_id: str) -> bool:
+        """Restrict complaint evidence to its reporter and community-fix evidence to board users."""
+        with self._connect() as conn:
+            owned_paths = conn.execute(
+                "SELECT image_path FROM complaints WHERE reporter_user_id=?",
+                (user_id,),
+            ).fetchall()
+            duplicate_paths = conn.execute(
+                "SELECT image_path FROM duplicate_reports WHERE reporter_user_id=?",
+                (user_id,),
+            ).fetchall()
+            community_paths = conn.execute(
+                """SELECT s.photo_path FROM community_submissions s
+                   JOIN complaints c ON c.id=s.complaint_id
+                   WHERE s.contributor_user_id=? OR
+                         (c.community_eligible=1 AND c.status IN ('Open','In Progress'))""",
+                (user_id,),
+            ).fetchall()
+        paths = owned_paths + duplicate_paths + community_paths
+        return any(path[0] and Path(path[0]).name == filename for path in paths)
+
     def duplicate_candidates(self, issue_domain: str, limit: int = 250) -> list[ComplaintRecord]:
         """Return active same-domain issues that may match a new report."""
         with self._connect() as conn:
@@ -593,6 +668,7 @@ class ComplaintDatabase:
         *,
         reporter_name: str,
         reporter_contact: str,
+        reporter_user_id: str | None = None,
         title: str,
         description: str,
         location: str,
@@ -622,13 +698,14 @@ class ComplaintDatabase:
             if reporter_key != primary_key:
                 conn.execute(
                     """INSERT INTO duplicate_reports (
-                           id, issue_id, reporter_key, reporter_name, reporter_contact,
+                           id, issue_id, reporter_key, reporter_name, reporter_contact, reporter_user_id,
                            title, description, location, latitude, longitude, image_path,
                            image_assessment_json, match_signals_json, created_at
-                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT(issue_id, reporter_key) DO UPDATE SET
                            reporter_name = excluded.reporter_name,
                            reporter_contact = excluded.reporter_contact,
+                           reporter_user_id = excluded.reporter_user_id,
                            title = excluded.title,
                            description = excluded.description,
                            location = excluded.location,
@@ -638,7 +715,7 @@ class ComplaintDatabase:
                            image_assessment_json = excluded.image_assessment_json,
                            match_signals_json = excluded.match_signals_json""",
                     (
-                        report_id, issue_id, reporter_key, reporter_name, reporter_contact,
+                        report_id, issue_id, reporter_key, reporter_name, reporter_contact, reporter_user_id,
                         title, description, location, latitude, longitude, image_path,
                         json.dumps(image_assessment) if image_assessment is not None else "",
                         json.dumps(match_signals), now,
@@ -857,9 +934,11 @@ class ComplaintDatabase:
     def community_board(self) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute("""SELECT c.id,c.title,c.description,c.location,c.category,c.priority,
-                c.community_instructions,c.status,s.review_status,s.contributor,s.photo_path,s.notes,s.created_at,
+                c.community_instructions,c.status,s.review_status,
+                COALESCE(u.full_name,s.contributor) AS contributor,s.photo_path,s.notes,s.created_at,
                 s.image_assessment_json
                 FROM complaints c LEFT JOIN community_submissions s ON s.complaint_id=c.id
+                LEFT JOIN users u ON u.id=s.contributor_user_id
                 WHERE c.community_eligible=1 AND c.status IN ('Open','In Progress') ORDER BY c.created_at DESC""").fetchall()
         result = []
         for row in rows:
@@ -872,18 +951,30 @@ class ComplaintDatabase:
             result.append(item)
         return result
 
-    def submit_community_fix(self, complaint_id: str, contributor: str, photo_path: str, notes: str,
+    def submit_community_fix(self, complaint_id: str, contributor: str, contributor_user_id: str,
+                             photo_path: str, notes: str,
                              image_assessment: dict | None = None) -> bool:
         with self._connect() as conn:
             eligible = conn.execute("SELECT community_eligible FROM complaints WHERE id=?", (complaint_id,)).fetchone()
+            previous = conn.execute(
+                "SELECT contributor_user_id,review_status FROM community_submissions WHERE complaint_id=?",
+                (complaint_id,),
+            ).fetchone()
             if not eligible or not eligible[0]:
                 return False
-            conn.execute("""INSERT INTO community_submissions(complaint_id,contributor,photo_path,notes,image_assessment_json,created_at)
-                VALUES(?,?,?,?,?,?) ON CONFLICT(complaint_id) DO UPDATE SET contributor=excluded.contributor,
+            if previous and not (
+                previous["contributor_user_id"] == contributor_user_id
+                and previous["review_status"] == "Declined"
+            ):
+                return False
+            conn.execute("""INSERT INTO community_submissions
+                (complaint_id,contributor,contributor_user_id,photo_path,notes,image_assessment_json,created_at)
+                VALUES(?,?,?,?,?,?,?) ON CONFLICT(complaint_id) DO UPDATE SET contributor=excluded.contributor,
+                contributor_user_id=excluded.contributor_user_id,
                 photo_path=excluded.photo_path,notes=excluded.notes,created_at=excluded.created_at,
                 image_assessment_json=excluded.image_assessment_json,
                 review_status='Pending',reviewed_at=NULL""",
-                (complaint_id, contributor, photo_path, notes,
+                (complaint_id, contributor, contributor_user_id, photo_path, notes,
                  json.dumps(image_assessment) if image_assessment is not None else "", _utc_now_iso()))
         return True
 
@@ -901,8 +992,11 @@ class ComplaintDatabase:
 
     def community_leaderboard(self) -> list[dict]:
         with self._connect() as conn:
-            rows = conn.execute("""SELECT contributor,COUNT(*) AS solved,SUM(credits_awarded) AS credits
-                FROM community_submissions WHERE review_status='Verified' GROUP BY contributor
+            rows = conn.execute("""SELECT COALESCE(u.full_name,s.contributor) AS contributor,
+                COUNT(*) AS solved,SUM(s.credits_awarded) AS credits
+                FROM community_submissions s LEFT JOIN users u ON u.id=s.contributor_user_id
+                WHERE s.review_status='Verified'
+                GROUP BY COALESCE(s.contributor_user_id,s.contributor)
                 ORDER BY credits DESC,solved DESC,contributor LIMIT 50""").fetchall()
         return [dict(row) for row in rows]
 

@@ -24,6 +24,7 @@
 
   const state = {
     activeView: "report",
+    currentUser: null,
     health: null,
     categories: [...DEFAULT_CATEGORIES],
     priorities: [...DEFAULT_PRIORITIES],
@@ -281,7 +282,14 @@
   }
 
   async function apiRequest(path, options = {}) {
-    const response = await fetch(path, options);
+    const method = String(options.method || "GET").toUpperCase();
+    const headers = new Headers(options.headers || {});
+    if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+      const csrf = document.cookie.split(";").map((item) => item.trim())
+        .find((item) => item.startsWith("civicassist_csrf="))?.split("=").slice(1).join("=");
+      if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf));
+    }
+    const response = await fetch(path, { ...options, method, headers, credentials: "same-origin" });
     if (!response.ok) {
       let detail = `Request failed (${response.status})`;
       try {
@@ -292,14 +300,116 @@
       } catch (_) {
         // ignore JSON parse error
       }
+      if (response.status === 401 && state.currentUser) {
+        showAuthScreen("Your session expired. Sign in again to continue.");
+      }
       throw new Error(detail);
     }
     return response.json();
   }
 
+  function showAuthError(message) {
+    const error = document.getElementById("auth-error");
+    if (!error) return;
+    error.textContent = message || "";
+    error.classList.toggle("hidden", !message);
+  }
+
+  function showAuthScreen(message = "") {
+    state.currentUser = null;
+    document.querySelector(".app-shell")?.classList.add("hidden");
+    document.getElementById("auth-screen")?.classList.remove("hidden");
+    showAuthError(message);
+  }
+
+  function setAuthMode(mode) {
+    const register = mode === "register";
+    document.getElementById("login-form")?.classList.toggle("hidden", register);
+    document.getElementById("register-form")?.classList.toggle("hidden", !register);
+    document.querySelectorAll("[data-auth-mode]").forEach((button) => {
+      const active = button.dataset.authMode === mode;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-selected", String(active));
+    });
+    showAuthError("");
+  }
+
+  async function handleAuthSubmit(form, endpoint) {
+    const button = form.querySelector('button[type="submit"]');
+    setButtonLoading(button, true);
+    showAuthError("");
+    try {
+      const payload = Object.fromEntries(new FormData(form).entries());
+      const account = await apiRequest(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      form.reset();
+      initializePortal(account);
+    } catch (err) {
+      showAuthError(err.message);
+    } finally {
+      setButtonLoading(button, false);
+    }
+  }
+
+  function initAuthScreen() {
+    document.querySelectorAll("[data-auth-mode]").forEach((button) => {
+      button.addEventListener("click", () => setAuthMode(button.dataset.authMode));
+    });
+    document.getElementById("login-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      handleAuthSubmit(event.currentTarget, "/auth/login");
+    });
+    document.getElementById("register-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      handleAuthSubmit(event.currentTarget, "/auth/register");
+    });
+    document.getElementById("btn-logout").addEventListener("click", async () => {
+      try {
+        await apiRequest("/auth/logout", { method: "POST" });
+      } catch (_) {
+        // Return to the sign-in screen even if the server session has already expired.
+      }
+      showAuthScreen();
+      setAuthMode("login");
+    });
+  }
+
+  function initializePortal(account) {
+    state.currentUser = account;
+    document.getElementById("auth-screen").classList.add("hidden");
+    document.querySelector(".app-shell").classList.remove("hidden");
+    document.getElementById("current-account-name").textContent = `${account.full_name} · ${account.role === "admin" ? "Admin" : "Citizen"}`;
+    document.querySelectorAll('[data-role="admin"]').forEach((element) => {
+      element.classList.toggle("hidden", account.role !== "admin");
+    });
+    const hashView = window.location.hash.replace("#", "");
+    const initialView = account.role === "admin" && hashView !== "user" ? "dashboard" : "user";
+    switchView(initialView);
+    refreshHealthAndSummary();
+  }
+
+  async function bootstrapAuth() {
+    try {
+      const response = await fetch("/auth/me", { credentials: "same-origin" });
+      if (!response.ok) {
+        showAuthScreen();
+        return;
+      }
+      initializePortal(await response.json());
+    } catch (_) {
+      showAuthScreen("CivicAssist could not reach the server. Start the backend, then refresh this page.");
+    }
+  }
+
   /* -------------------- Navigation & Views -------------------- */
 
   function switchView(viewName, focusComplaintId = null) {
+    if (!state.currentUser) return;
+    if (viewName === "dashboard" && state.currentUser.role !== "admin") return;
+    if (!["user", "dashboard"].includes(viewName)) return;
     state.activeView = viewName;
     document.querySelectorAll(".nav-tab").forEach((tab) => {
       tab.classList.toggle("is-active", tab.dataset.view === viewName);
@@ -332,7 +442,7 @@
           <div class="community-instructions"><strong>Municipal instructions</strong><p>${escapeHtml(issue.community_instructions)}</p></div>
           ${issue.review_status === "Pending" ? `<div class="community-pending">Proof submitted by ${escapeHtml(issue.contributor)} · Awaiting verification</div>` : ""}
           ${issue.review_status === "Verified" ? `<div class="community-pending">Verified fix by ${escapeHtml(issue.contributor)} · +10 credits</div>` : ""}
-          ${!issue.review_status ? `<form class="community-proof-form" data-community-id="${escapeHtml(issue.id)}"><input name="contributor" required maxlength="100" placeholder="Your name"/><input type="file" name="image" accept="image/*" required/><textarea name="notes" maxlength="500" placeholder="What did you do? (optional)"></textarea><button class="btn btn-primary" type="submit">Upload Fix Photo</button></form>` : ""}
+          ${!issue.review_status ? `<form class="community-proof-form" data-community-id="${escapeHtml(issue.id)}"><input type="file" name="image" accept="image/*" required/><textarea name="notes" maxlength="500" placeholder="What did you do? (optional)"></textarea><button class="btn btn-primary" type="submit">Upload Fix Photo</button></form>` : ""}
           ${issue.photo_url ? `<img class="community-proof-preview" src="${escapeHtml(issue.photo_url)}" alt="Submitted community fix proof"/>` : ""}
         </article>`).join("") : `<div class="card community-empty">No community-solvable issues are open right now. Check back soon.</div>`;
       document.getElementById("community-leaderboard").innerHTML = leaders.length ? leaders.map((person, i) => `<div class="leader-row"><span>${i + 1}. ${escapeHtml(person.contributor)}</span><strong>${person.credits} pts</strong></div>`).join("") : `<p class="wf-step-note">No verified contributions yet.</p>`;
@@ -347,8 +457,21 @@
   /* -------------------- System Health & Hero Stats -------------------- */
 
   async function refreshHealthAndSummary() {
+    if (!state.currentUser) return;
     const dot = document.getElementById("health-dot");
     const label = document.getElementById("health-label");
+
+    if (state.currentUser.role !== "admin") {
+      try {
+        const summary = await apiRequest("/portal/summary");
+        document.getElementById("hero-stat-total").textContent = summary.total ?? 0;
+        document.getElementById("hero-stat-resolved").textContent = summary.resolved ?? 0;
+        document.getElementById("hero-stat-pending").textContent = summary.pending_validation ?? 0;
+      } catch (err) {
+        showToast(`Could not refresh portal summary: ${err.message}`, true);
+      }
+      return;
+    }
 
     try {
       const [health, stats] = await Promise.all([
@@ -510,11 +633,11 @@
         </div>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
           <button type="button" class="btn btn-primary btn-sm" id="btn-track-submitted">
-            Track Workflow &amp; Validate
+            Return to My Portal
           </button>
-          <button type="button" class="btn btn-outline btn-sm" id="btn-view-in-dashboard">
+          ${state.currentUser?.role === "admin" ? `<button type="button" class="btn btn-outline btn-sm" id="btn-view-in-dashboard">
             Open in Admin Dashboard
-          </button>
+          </button>` : ""}
         </div>
       </div>
 
@@ -612,7 +735,6 @@
 
     document.getElementById("btn-reset-form").addEventListener("click", () => {
       form.reset();
-      document.getElementById("reporter_name").value = "Anonymous Citizen";
       charCount.textContent = "0 / 3000";
       setSelectedImage(null);
       document.getElementById("submission-result").classList.add("hidden");
@@ -647,11 +769,6 @@
       }
 
       const fd = new FormData();
-      fd.append(
-        "reporter_name",
-        document.getElementById("reporter_name").value.trim() || "Anonymous Citizen"
-      );
-      fd.append("reporter_contact", document.getElementById("reporter_contact").value.trim());
       fd.append("title", document.getElementById("title").value.trim());
       fd.append("location", locationVal);
       fd.append("description", descriptionVal);
@@ -1019,6 +1136,7 @@
   }
 
   async function loadDashboard() {
+    if (state.currentUser?.role !== "admin") return;
     const params = new URLSearchParams();
     const cat = document.getElementById("filter-category").value;
     const pri = document.getElementById("filter-priority").value;
@@ -1665,19 +1783,11 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    initAuthScreen();
     initModalsAndNav();
     initReportForm();
-    initValidateView();
     initDashboard();
     initAssistant();
-    refreshHealthAndSummary();
-
-    const hashView = window.location.hash.replace("#", "");
-    if (["user", "dashboard"].includes(hashView)) {
-      switchView(hashView);
-    } else if (hashView === "report") {
-      switchView("user");
-    }
-    loadCommunityBoard();
+    bootstrapAuth();
   });
 })();

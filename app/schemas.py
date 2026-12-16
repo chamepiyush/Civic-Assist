@@ -22,6 +22,7 @@ ComplaintPriority = Literal["Low", "Medium", "High", "Critical"]
 ComplaintStatus = Literal["Open", "In Progress", "Pending Validation", "Resolved", "Rejected"]
 
 UserValidationStatus = Literal["Not Requested", "Pending", "Verified Solved", "Not Solved"]
+AccountRole = Literal["user", "admin"]
 IssueDomain = Literal[
     "roads_traffic_pedestrian", "water_drainage", "solid_waste_sanitation",
     "air_environment", "public_health_animals", "planning_building", "out_of_scope",
@@ -57,6 +58,28 @@ class ComplaintCreate(BaseModel):
     latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
     image_path: str | None = Field(default=None, max_length=500)
+
+
+class CitizenRegistrationRequest(BaseModel):
+    """Public registration data; role is deliberately not client-selectable."""
+
+    full_name: str = Field(..., min_length=2, max_length=100)
+    email: str = Field(..., min_length=3, max_length=254)
+    contact: str = Field(default="", max_length=120)
+    password: str = Field(..., min_length=12, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class AuthenticatedAccount(BaseModel):
+    id: str
+    email: str
+    full_name: str
+    contact: str = ""
+    role: AccountRole
 
 
 class SimilarComplaint(BaseModel):
